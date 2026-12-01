@@ -337,6 +337,9 @@ class BerliozSecurity
      * « Navigateur · système » d'un User-Agent (ex. « Chrome · Windows »),
      * null s'il est vide. Volontairement grossier : sert à repérer un appareil
      * nouveau pour un employé, pas à l'identifier ; le User-Agent brut ne sort pas.
+     * Windows XP / Vista et les navigateurs Goanna (Basilisk, Pale Moon) sont
+     * nommés : l'intrus du 2026-12-01 venait de Basilisk sous Windows XP, lu
+     * jusque-là « Firefox · Windows ».
      */
     public static function deviceLabel($userAgent)
     {
@@ -346,10 +349,12 @@ class BerliozSecurity
         }
         $browsers = [
             '/Edg(e|A|iOS)?\//' => 'Edge', '/OPR\/|Opera/' => 'Opera', '/SamsungBrowser/' => 'Samsung Internet',
+            '/Basilisk\//' => 'Basilisk', '/PaleMoon\//' => 'Pale Moon',
             '/Firefox\/|FxiOS/' => 'Firefox', '/Chrome\/|CriOS/' => 'Chrome', '/Safari\//' => 'Safari',
             '/curl|wget|python|Go-http|okhttp|Java\//i' => 'Script',
         ];
         $systems = [
+            '/Windows NT 5\./' => 'Windows XP', '/Windows NT 6\.0/' => 'Windows Vista',
             '/Windows/' => 'Windows', '/iPhone|iPad|iPod/' => 'iOS', '/Android/' => 'Android',
             '/Mac OS X|Macintosh/' => 'macOS', '/CrOS/' => 'ChromeOS', '/Linux/' => 'Linux',
         ];

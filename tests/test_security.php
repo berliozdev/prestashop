@@ -128,6 +128,10 @@ $ua = [
     'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0' => 'Firefox · Linux',
     'Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36' => 'Samsung Internet · Android',
     'python-requests/2.32.3' => 'Script · autre système',
+    // Intrus du 2026-12-01
+    'Mozilla/5.0 (Windows NT 5.1; rv:128.0) Gecko/20100101 Goanna/6.7 Firefox/128.0 Basilisk/52.9.0' => 'Basilisk · Windows XP',
+    'Mozilla/5.0 (Windows NT 6.0; rv:102.0) Gecko/20100101 Goanna/6.7 Firefox/102.0 PaleMoon/33.5.0' => 'Pale Moon · Windows Vista',
+    'Mozilla/5.0 (Windows NT 6.1; rv:115.0) Gecko/20100101 Firefox/115.0' => 'Firefox · Windows',
 ];
 foreach ($ua as $agent => $label) {
     check('appareil ' . $label, BerliozSecurity::deviceLabel($agent) === $label, (string) BerliozSecurity::deviceLabel($agent));

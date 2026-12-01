@@ -209,9 +209,11 @@ class BerliozModuleUpgrader
             // Purge le cache d'instances pour recharger le nouveau fichier
             if (method_exists('Module', 'getInstanceByName')) {
                 $module = Module::getInstanceByName($name);
-                if ($module instanceof Module
-                        && Module::initUpgradeModule($module)) {
-                    $module->runUpgradeModule();
+                if ($module instanceof Module) {
+                    self::prepareForUpgrade($module, $this->dbVersion($name));
+                    if (Module::initUpgradeModule($module)) {
+                        $module->runUpgradeModule();
+                    }
                 }
             }
         } catch (Throwable $e) {
@@ -225,6 +227,26 @@ class BerliozModuleUpgrader
         if ($fileVersion !== null && $this->dbVersion($name) !== $fileVersion) {
             $this->setDbVersion($name, $fileVersion);
         }
+    }
+
+    /**
+     * Renseigne ce que Module::initUpgradeModule attend : installed et
+     * database_version ne sont remplis que par Module::getModulesOnDisk, pas
+     * par getInstanceByName. Sans eux, initUpgradeModule ne voit jamais de
+     * mise à jour : les scripts upgrade/*.php ne tournaient pas et seule la
+     * version en base était alignée (constaté le 2026-12-01 avec
+     * berlioz_2fa 1.0.1 -> 1.0.2).
+     *
+     * @param Module $module
+     * @param string|null $dbVersion version inscrite en base avant la mise à jour
+     */
+    public static function prepareForUpgrade($module, $dbVersion)
+    {
+        if ($dbVersion === null || $dbVersion === '') {
+            return;
+        }
+        $module->installed = true;
+        $module->database_version = $dbVersion;
     }
 
     /** Version déclarée dans la table module, null si absente */

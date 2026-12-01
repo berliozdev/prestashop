@@ -2,7 +2,7 @@
 <module>
     <name>berliozdev</name>
     <displayName><![CDATA[Berlioz Dev]]></displayName>
-    <version><![CDATA[1.3.2]]></version>
+    <version><![CDATA[1.3.3]]></version>
     <description><![CDATA[Maintenance de votre boutique par l'agent IA Tanguy : inventaire, remontée d'erreurs, snapshots et correctifs avec sauvegarde automatique.]]></description>
     <author><![CDATA[Berlioz]]></author>
     <tab><![CDATA[administration]]></tab>

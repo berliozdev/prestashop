@@ -36,7 +36,7 @@ require_once __DIR__ . '/classes/BerliozRestore.php';
 
 class Berliozdev extends Module
 {
-    const MODULE_VERSION = '1.3.3';
+    const MODULE_VERSION = '1.3.4';
 
     const CONF_API_KEY = 'BERLIOZDEV_API_KEY';
     const CONF_CALLBACK_SECRET = 'BERLIOZDEV_CALLBACK_SECRET';

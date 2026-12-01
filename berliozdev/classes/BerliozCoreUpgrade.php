@@ -25,6 +25,12 @@
  * il exécute et remonte les sorties brutes ; c'est la plateforme qui applique
  * l'arrêt dur paiement (utils/core_upgrade.build_verdict) et le périmètre
  * strict. Le pré-vol et le lancement ne partent JAMAIS sans un ordre signé.
+ *
+ * Canal local : autoupgrade ne propose en ligne que les versions dont la plage
+ * PHP déclarée contient le PHP du site (8.2.9 s'arrête à PHP 8.1). Quand la
+ * plateforme passe `local` (version, archive officielle et son md5), le
+ * connecteur dépose l'archive dans le dossier de téléchargement d'autoupgrade
+ * et le pilote en `--channel=local`.
  */
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -37,6 +43,8 @@ class BerliozCoreUpgrade
     const LOG = self::STATE_DIR . '/coreupgrade.log';
     const DONE = self::STATE_DIR . '/coreupgrade.done';
     const CONSOLE_TIMEOUT = 120; // secondes pour les commandes check-*
+    const ARCHIVE_URL_PREFIX = 'https://api.prestashop-project.org/assets/';
+    const DOWNLOAD_TIMEOUT = 240;
 
     /** Dossier cœur exclus de la détection du back-office. */
     const CORE_DIRS = ['app', 'bin', 'cache', 'classes', 'config',
@@ -50,9 +58,9 @@ class BerliozCoreUpgrade
             case 'core_upgrade_probe':
                 return self::probe();
             case 'core_upgrade_precheck':
-                return self::precheck();
+                return self::precheck($params);
             case 'core_upgrade_start':
-                return self::start();
+                return self::start($params);
             case 'core_upgrade_status':
                 return self::status();
             case 'core_upgrade_rollback':
@@ -156,6 +164,84 @@ class BerliozCoreUpgrade
             . ' --no-interaction ' . $extra;
     }
 
+    /**
+     * Options du canal d'autoupgrade : en ligne par défaut, local quand la
+     * plateforme fournit l'archive officielle (params['local']). L'archive
+     * est téléchargée une fois, son md5 vérifié à chaque appel.
+     *
+     * @return array ['options' => string] ou ['error' => string]
+     */
+    private static function channelOptions($admin, array $params)
+    {
+        if (empty($params['local'])) {
+            return ['options' => '--channel=online_recommended'];
+        }
+        $local = (array) $params['local'];
+        $version = isset($local['version']) ? (string) $local['version'] : '';
+        $zipUrl = isset($local['zip_url']) ? (string) $local['zip_url'] : '';
+        $xmlUrl = isset($local['xml_url']) ? (string) $local['xml_url'] : '';
+        $md5 = isset($local['zip_md5']) ? strtolower((string) $local['zip_md5']) : '';
+        if (!preg_match('/^\d+\.\d+\.\d+(\.\d+)?$/', $version)
+                || !preg_match('/^[a-f0-9]{32}$/', $md5)
+                || strpos($zipUrl, self::ARCHIVE_URL_PREFIX) !== 0
+                || strpos($xmlUrl, self::ARCHIVE_URL_PREFIX) !== 0) {
+            return ['error' => 'local_archive_invalid'];
+        }
+        $dir = _PS_ROOT_DIR_ . '/' . $admin . '/autoupgrade/download';
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true)) {
+            return ['error' => 'download_dir_not_writable'];
+        }
+        $zip = 'prestashop_' . $version . '.zip';
+        $xml = $version . '.xml';
+        if (!is_file($dir . '/' . $zip) || md5_file($dir . '/' . $zip) !== $md5) {
+            if (!self::download($zipUrl, $dir . '/' . $zip)) {
+                return ['error' => 'archive_download_failed'];
+            }
+            if (md5_file($dir . '/' . $zip) !== $md5) {
+                @unlink($dir . '/' . $zip);
+                return ['error' => 'archive_md5_mismatch'];
+            }
+        }
+        if (!is_file($dir . '/' . $xml) && !self::download($xmlUrl, $dir . '/' . $xml)) {
+            return ['error' => 'xml_download_failed'];
+        }
+
+        return ['options' => '--channel=local --zip=' . escapeshellarg($zip)
+            . ' --xml=' . escapeshellarg($xml)];
+    }
+
+    /** Télécharge $url dans $dest (fichier .part puis renommage). */
+    private static function download($url, $dest)
+    {
+        @set_time_limit(0);
+        $tmp = $dest . '.part';
+        $ok = false;
+        if (function_exists('curl_init')) {
+            $fh = @fopen($tmp, 'wb');
+            if ($fh) {
+                $ch = curl_init($url);
+                curl_setopt_array($ch, [
+                    CURLOPT_FILE => $fh,
+                    CURLOPT_FOLLOWLOCATION => true,
+                    CURLOPT_FAILONERROR => true,
+                    CURLOPT_CONNECTTIMEOUT => 20,
+                    CURLOPT_TIMEOUT => self::DOWNLOAD_TIMEOUT,
+                ]);
+                $ok = curl_exec($ch) !== false;
+                curl_close($ch);
+                fclose($fh);
+            }
+        } else {
+            $ctx = stream_context_create(['http' => ['timeout' => self::DOWNLOAD_TIMEOUT]]);
+            $ok = @copy($url, $tmp, $ctx);
+        }
+        if (!$ok || !@rename($tmp, $dest)) {
+            @unlink($tmp);
+            return false;
+        }
+        return true;
+    }
+
     /* ------------------------------------------------------------------ */
 
     public static function probe()
@@ -183,7 +269,7 @@ class BerliozCoreUpgrade
 
     /** Pré-vol : exécute les commandes de contrôle (lecture seule) et remonte
      * les sorties BRUTES (la plateforme décide). */
-    public static function precheck()
+    public static function precheck(array $params = [])
     {
         if (!self::bgExecAvailable()) {
             return ['ok' => false, 'status' => 409, 'error' => 'exec_unavailable'];
@@ -192,12 +278,17 @@ class BerliozCoreUpgrade
         if ($admin === '') {
             return ['ok' => false, 'status' => 409, 'error' => 'admin_dir_not_found'];
         }
-        $channel = '--channel=online_recommended';
+        $options = self::channelOptions($admin, $params);
+        if (isset($options['error'])) {
+            return ['ok' => false, 'status' => 409, 'error' => $options['error']];
+        }
+        $channel = $options['options'];
 
         return [
             'ok' => true, 'status' => 200,
             'ps_version' => _PS_VERSION_,
             'admin_dir' => $admin,
+            'channel' => empty($params['local']) ? 'online_recommended' : 'local',
             'check_new_version' => (string) self::execCapture(
                 self::console('update:check-new-version', $admin), 60),
             'check_requirements' => (string) self::execCapture(
@@ -237,7 +328,7 @@ class BerliozCoreUpgrade
     }
 
     /** Lance backup + update:start en process DÉTACHÉ. Retour immédiat. */
-    public static function start()
+    public static function start(array $params = [])
     {
         if (!self::bgExecAvailable()) {
             return ['ok' => false, 'status' => 409, 'error' => 'exec_unavailable'];
@@ -252,10 +343,14 @@ class BerliozCoreUpgrade
             return ['ok' => true, 'status' => 200, 'started' => false,
                 'note' => 'une mise à jour est déjà en cours'];
         }
+        $options = self::channelOptions($admin, $params);
+        if (isset($options['error'])) {
+            return ['ok' => false, 'status' => 409, 'error' => $options['error']];
+        }
         @unlink(self::LOG);
         @unlink(self::DONE);
 
-        $channel = '--channel=online_recommended';
+        $channel = $options['options'];
         // La sauvegarde n'est PLUS déléguée à autoupgrade. Sur hébergement
         // mutualisé, `backup:create` (AllBackupTasks, UN seul process)
         // sauvegarde les fichiers PUIS la base : la connexion MySQL, ouverte au

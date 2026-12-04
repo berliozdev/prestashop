@@ -49,9 +49,15 @@ class BerliozdevApiModuleFrontController extends ModuleFrontController
         // qu'aucun secret n'existe, aucune requête entrante n'est acceptée.
         $secret = $module->getCallbackSecret();
         $timestamp = isset($_SERVER['HTTP_X_BERLIOZ_TIMESTAMP']) ? (string) $_SERVER['HTTP_X_BERLIOZ_TIMESTAMP'] : null;
-        $signature = isset($_SERVER['HTTP_X_BERLIOZ_SIGNATURE']) ? (string) $_SERVER['HTTP_X_BERLIOZ_SIGNATURE'] : null;
+        $nonce = isset($_SERVER['HTTP_X_BERLIOZ_NONCE']) ? (string) $_SERVER['HTTP_X_BERLIOZ_NONCE'] : null;
+        $signature = isset($_SERVER['HTTP_X_BERLIOZ_SIGNATURE_V2']) ? (string) $_SERVER['HTTP_X_BERLIOZ_SIGNATURE_V2'] : null;
 
-        if ($secret === '' || !BerliozAuth::verify($timestamp, $signature, $rawBody, $secret)) {
+        if ($secret === '' || !BerliozAuth::verifyV2($timestamp, $nonce, $signature, $rawBody, $secret)) {
+            $this->denyGeneric();
+        }
+        // Signature valide : le nonce ne doit jamais avoir servi (requête rejouée)
+        $nonces = new BerliozNonceStore(BerliozCompat::dataDir('nonces'));
+        if (!$nonces->claim($nonce)) {
             $this->denyGeneric();
         }
 

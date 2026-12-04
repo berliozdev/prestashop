@@ -2,8 +2,12 @@
 /**
  * Berlioz Dev — vérification HMAC des requêtes entrantes de la plateforme.
  *
- * Schéma : X-Berlioz-Signature = HMAC-SHA256(timestamp . "." . corpsBrut,
- * secret de rappel), avec X-Berlioz-Timestamp en secondes Unix, toléré à ±300 s.
+ * Schéma (1.4.0) : X-Berlioz-Signature-V2 = HMAC-SHA256(timestamp . "." .
+ * nonce . "." . corpsBrut, secret de rappel), avec X-Berlioz-Timestamp en
+ * secondes Unix, toléré à ±300 s, et X-Berlioz-Nonce (32 hex) à usage unique :
+ * BerliozNonceStore refuse un nonce déjà vu, une requête interceptée ne peut
+ * donc pas être rejouée. L'ancienne signature sans nonce (X-Berlioz-Signature)
+ * n'est plus acceptée.
  * Le secret de rappel est généré par le module et transmis à la plateforme
  * lors du heartbeat (la plateforme ne stocke qu'un hash de la clé API et ne
  * peut donc pas signer avec).
@@ -25,6 +29,49 @@ class BerliozAuth
     public static function computeSignature($timestamp, $rawBody, $secret)
     {
         return hash_hmac('sha256', $timestamp . '.' . $rawBody, $secret);
+    }
+
+    /**
+     * Signature avec nonce : HMAC-SHA256(timestamp . "." . nonce . "." . corps).
+     */
+    public static function computeSignatureV2($timestamp, $nonce, $rawBody, $secret)
+    {
+        return hash_hmac('sha256', $timestamp . '.' . $nonce . '.' . $rawBody, $secret);
+    }
+
+    /**
+     * Vérifie une requête signée avec nonce. Le nonce doit faire 32 caractères
+     * hexadécimaux ; son unicité est vérifiée à part (BerliozNonceStore), une
+     * fois la signature reconnue.
+     */
+    public static function verifyV2(
+        $timestamp,
+        $nonce,
+        $signature,
+        $rawBody,
+        $secret,
+        $now = null,
+        $tolerance = self::TOLERANCE
+    ) {
+        if ($nonce === null || !preg_match('/^[0-9a-f]{32}$/', $nonce)) {
+            return false;
+        }
+        if (!self::checkTimestamp($timestamp, $now, $tolerance) || $signature === null || $secret === '') {
+            return false;
+        }
+        $expected = self::computeSignatureV2($timestamp, $nonce, $rawBody, $secret);
+
+        return hash_equals($expected, strtolower(trim($signature)));
+    }
+
+    private static function checkTimestamp($timestamp, $now, $tolerance)
+    {
+        if ($timestamp === null || !preg_match('/^\d{1,20}$/', $timestamp)) {
+            return false;
+        }
+        $now = isset($now) ? $now : time();
+
+        return abs($now - (int) $timestamp) <= $tolerance;
     }
 
     /**

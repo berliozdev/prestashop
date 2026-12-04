@@ -15,6 +15,7 @@ if (!defined('_PS_VERSION_')) {
 
 require_once __DIR__ . '/classes/BerliozCompat.php';
 require_once __DIR__ . '/classes/BerliozAuth.php';
+require_once __DIR__ . '/classes/BerliozNonceStore.php';
 require_once __DIR__ . '/classes/BerliozApiClient.php';
 require_once __DIR__ . '/classes/BerliozInventory.php';
 require_once __DIR__ . '/classes/BerliozSecurity.php';
@@ -36,7 +37,7 @@ require_once __DIR__ . '/classes/BerliozRestore.php';
 
 class Berliozdev extends Module
 {
-    const MODULE_VERSION = '1.3.4';
+    const MODULE_VERSION = '1.4.0';
 
     const CONF_API_KEY = 'BERLIOZDEV_API_KEY';
     const CONF_CALLBACK_SECRET = 'BERLIOZDEV_CALLBACK_SECRET';
@@ -167,10 +168,13 @@ class Berliozdev extends Module
                 $output .= $this->displayError($this->l('URL de plateforme invalide.'));
             } else {
                 Configuration::updateGlobalValue(self::CONF_PLATFORM_URL, rtrim($platformUrl, '/'));
-                if ($apiKey !== '') {
-                    $this->storeApiKey($apiKey);
+                if ($apiKey !== '' && !$this->storeApiKey($apiKey)) {
+                    $output .= $this->displayError($this->l(
+                        'Clé API non enregistrée : ni PhpEncryption ni OpenSSL ne sont disponibles pour la chiffrer.'
+                    ));
+                } else {
+                    $output .= $this->displayConfirmation($this->l('Configuration enregistrée.'));
                 }
-                $output .= $this->displayConfirmation($this->l('Configuration enregistrée.'));
             }
 
             if (Tools::isSubmit('submitBerliozdevTest')) {
@@ -663,17 +667,22 @@ class Berliozdev extends Module
     /**
      * Clé API en clair. Stockée chiffrée via PhpEncryption (clé _NEW_COOKIE_KEY_
      * de l'installation) quand disponible, sinon via le repli OpenSSL de
-     * BerliozCompat (PrestaShop 1.6 sans _NEW_COOKIE_KEY_), en clair en
-     * dernier recours.
+     * BerliozCompat (PrestaShop 1.6 sans _NEW_COOKIE_KEY_), jamais en
+     * clair.
      */
     public function getApiKey()
     {
         return $this->readEncryptedConfig(self::CONF_API_KEY);
     }
 
+    /**
+     * @return bool false si la clé n'a pas pu être chiffrée (rien n'est enregistré)
+     */
     public function storeApiKey($apiKey)
     {
-        $this->storeEncryptedConfig(self::CONF_API_KEY, $apiKey);
+        if (!$this->storeEncryptedConfig(self::CONF_API_KEY, $apiKey)) {
+            return false;
+        }
         // Jeton navigateur = SHA256 de la clé (non sensible, non réversible),
         // persisté en clair pour être lisible sans déchiffrement à chaque
         // rendu de page (hook du capteur JS).
@@ -681,6 +690,8 @@ class Berliozdev extends Module
             self::CONF_BROWSER_TOKEN,
             $apiKey !== '' ? hash('sha256', $apiKey) : ''
         );
+
+        return true;
     }
 
     /** Jeton public de site pour le capteur navigateur ('' si non configuré). */
@@ -715,7 +726,10 @@ class Berliozdev extends Module
             return $existing;
         }
         $secret = bin2hex(BerliozCompat::randomBytes(32));
-        $this->storeEncryptedConfig(self::CONF_CALLBACK_SECRET, $secret);
+        if (!$this->storeEncryptedConfig(self::CONF_CALLBACK_SECRET, $secret)) {
+            // Sans chiffrement, pas de secret : aucune requête entrante acceptée
+            return '';
+        }
 
         return $secret;
     }
@@ -789,11 +803,24 @@ class Berliozdev extends Module
             }
         }
 
+        // Valeur en clair laissée par une version antérieure à 1.4.0 :
+        // chiffrée au passage dès que le chiffrement est disponible.
+        $this->storeEncryptedConfig($confKey, $stored);
+
         return $stored;
     }
 
+    /**
+     * @return bool false si aucun chiffrement n'est disponible : rien n'est
+     *              alors enregistré
+     */
     private function storeEncryptedConfig($confKey, $plain)
     {
+        if ($plain === '') {
+            Configuration::updateGlobalValue($confKey, '');
+
+            return true;
+        }
         $value = $plain;
         try {
             if (class_exists('PhpEncryption') && defined('_NEW_COOKIE_KEY_')) {
@@ -808,19 +835,26 @@ class Berliozdev extends Module
         } catch (Exception $e) {
             // Repli ci-dessous.
         }
-        if ($value === $plain && $plain !== '') {
-            // PrestaShop 1.6 sans _NEW_COOKIE_KEY_ : repli OpenSSL, sinon clair.
+        if ($value === $plain) {
+            // PrestaShop 1.6 sans _NEW_COOKIE_KEY_ : repli OpenSSL.
             try {
                 $cipher = BerliozCompat::encrypt($plain);
                 if ($cipher !== '') {
                     $value = self::ENC_PREFIX_V2 . $cipher;
                 }
             } catch (Throwable $e) {
-                // Repli : stockage en clair.
+                // Chiffrement impossible : rien n'est enregistré.
             } catch (Exception $e) {
-                // Repli : stockage en clair.
+                // Chiffrement impossible : rien n'est enregistré.
             }
         }
+        if ($value === $plain) {
+            // Jamais de secret en clair en base : sans chiffrement, le module
+            // reste non configuré plutôt que d'exposer la clé ou le secret.
+            return false;
+        }
         Configuration::updateGlobalValue($confKey, $value);
+
+        return true;
     }
 }

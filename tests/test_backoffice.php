@@ -122,4 +122,19 @@ $r = BerliozBackoffice::run(['op' => 'install_module',
 check('dispatch install_module -> garde bibliothèque',
     $r['ok'] === false && $r['error'] === 'not_installable_module');
 
+/* ------------------------------------------------------------------ */
+/* Remplacement de la double authentification (admintwofa)            */
+/* ------------------------------------------------------------------ */
+check('admintwofa remplaçable mais pas installable',
+    BerliozInstaller::isReplacedTwofaModule('admintwofa') === true
+    && BerliozInstaller::isInstallableModule('admintwofa') === false);
+check('module quelconque non remplaçable',
+    BerliozInstaller::isReplacedTwofaModule('ps_imageslider') === false);
+
+$r = BerliozBackoffice::run(['op' => 'reinstall_module',
+    'params' => ['module_name' => 'stripe_official']]);
+check('reinstall_module refusé hors liste -> 403',
+    $r['ok'] === false && $r['status'] === 403
+    && $r['error'] === 'not_reinstallable_module');
+
 exit($failures === 0 ? 0 : 1);

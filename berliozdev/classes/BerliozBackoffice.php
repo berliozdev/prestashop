@@ -53,6 +53,8 @@ class BerliozBackoffice
                 return BerliozInstaller::install($params);
             case 'uninstall_module':
                 return BerliozInstaller::uninstall($params);
+            case 'reinstall_module':
+                return BerliozInstaller::reinstall($params);
             case 'optimize_images':
                 return self::optimizeImages($params);
             case 'core_upgrade_probe':

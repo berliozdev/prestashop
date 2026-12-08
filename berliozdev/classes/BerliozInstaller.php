@@ -27,6 +27,17 @@ class BerliozInstaller
      * signée. Doit rester alignée sur ADOPTED_MODULES (module_updates.py). */
     const ADOPTED_MODULES = ['autoupgrade', 'gsitemap'];
 
+    /** Modules tiers de double authentification REMPLACÉS par berlioz_2fa :
+     * liste FERMÉE. La plateforme peut les désinstaller (sans supprimer leurs
+     * fichiers) puis les réinstaller depuis ces fichiers en cas d'annulation.
+     * Doit rester alignée sur REPLACED_TWOFA_MODULES (module_updates.py). */
+    const REPLACED_TWOFA_MODULES = ['admintwofa'];
+
+    public static function isReplacedTwofaModule($name)
+    {
+        return in_array($name, self::REPLACED_TWOFA_MODULES, true);
+    }
+
     /** Module de la bibliothèque Berlioz (nos modules maison). */
     public static function isLibraryModule($name)
     {
@@ -171,6 +182,9 @@ class BerliozInstaller
     public static function uninstall(array $params)
     {
         $name = (string) (isset($params['module_name']) ? $params['module_name'] : (isset($params['module']) ? $params['module'] : ''));
+        if (self::isReplacedTwofaModule($name)) {
+            return self::uninstallReplaced($name);
+        }
         if (!self::isInstallableModule($name)) {
             return ['ok' => false, 'status' => 403, 'error' => 'not_installable_module'];
         }
@@ -198,6 +212,81 @@ class BerliozInstaller
 
         return ['ok' => true, 'status' => 200, 'module' => $name,
             'installed' => false];
+    }
+
+    /**
+     * Désinstalle un module tiers de double authentification remplacé par
+     * berlioz_2fa. Ses fichiers RESTENT sur le serveur (ce n'est pas notre
+     * code) : l'annulation le réinstalle depuis eux (reinstall_module).
+     */
+    private static function uninstallReplaced($name)
+    {
+        if (!Module::isInstalled($name)) {
+            return ['ok' => true, 'status' => 200, 'module' => $name,
+                'installed' => false, 'noop' => true];
+        }
+        $module = Module::getInstanceByName($name);
+        if (!$module) {
+            return ['ok' => false, 'status' => 500, 'error' => 'load_failed'];
+        }
+        try {
+            if (!$module->uninstall()) {
+                return ['ok' => false, 'status' => 500, 'error' => 'uninstall_failed'];
+            }
+        } catch (Throwable $e) {
+            return ['ok' => false, 'status' => 500,
+                'error' => 'uninstall_failed', 'message' => $e->getMessage()];
+        } catch (Exception $e) {
+            return ['ok' => false, 'status' => 500,
+                'error' => 'uninstall_failed', 'message' => $e->getMessage()];
+        }
+
+        return ['ok' => true, 'status' => 200, 'module' => $name,
+            'installed' => false, 'files_kept' => true,
+            'undo' => ['op' => 'reinstall_module',
+                'params' => ['module_name' => $name]]];
+    }
+
+    /**
+     * Réinstalle, depuis ses fichiers restés sur le serveur, un module tiers
+     * de double authentification désinstallé par uninstallReplaced
+     * (annulation d'un remplacement par berlioz_2fa).
+     *
+     * @param array $params {module_name}
+     */
+    public static function reinstall(array $params)
+    {
+        $name = (string) (isset($params['module_name']) ? $params['module_name'] : (isset($params['module']) ? $params['module'] : ''));
+        if (!self::isReplacedTwofaModule($name)) {
+            return ['ok' => false, 'status' => 403, 'error' => 'not_reinstallable_module'];
+        }
+        if (Module::isInstalled($name)) {
+            return ['ok' => true, 'status' => 200, 'module' => $name,
+                'installed' => true, 'noop' => true];
+        }
+        if (!is_file(_PS_MODULE_DIR_ . $name . '/' . $name . '.php')) {
+            return ['ok' => false, 'status' => 409, 'error' => 'module_files_missing'];
+        }
+        $module = Module::getInstanceByName($name);
+        if (!$module) {
+            return ['ok' => false, 'status' => 500, 'error' => 'load_failed'];
+        }
+        try {
+            if (!$module->install()) {
+                return ['ok' => false, 'status' => 500, 'error' => 'install_failed'];
+            }
+        } catch (Throwable $e) {
+            return ['ok' => false, 'status' => 500,
+                'error' => 'install_failed', 'message' => $e->getMessage()];
+        } catch (Exception $e) {
+            return ['ok' => false, 'status' => 500,
+                'error' => 'install_failed', 'message' => $e->getMessage()];
+        }
+
+        return ['ok' => true, 'status' => 200, 'module' => $name,
+            'installed' => true,
+            'undo' => ['op' => 'uninstall_module',
+                'params' => ['module_name' => $name]]];
     }
 
     /** Version lue dans le fichier principal (regex, sans charger la classe). */

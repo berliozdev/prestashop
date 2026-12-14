@@ -32,6 +32,9 @@ class BerliozModuleUpgrader
 
     const WORK_DIR = _PS_ROOT_DIR_ . '/var/berliozdev/upgrade';
 
+    /** Sauvegardes conservées après une mise à jour réussie (les plus récentes). */
+    const KEEP_BACKUPS = 3;
+
     /**
      * Applique une mise à jour de module.
      *
@@ -137,7 +140,7 @@ class BerliozModuleUpgrader
             }
         } catch (Throwable $e) {
             // Restauration complète : fichiers + version en base
-            $this->removeDir($moduleDir);
+            self::removeDir($moduleDir);
             @rename($backupDir, $moduleDir);
             if ($previousVersion !== null) {
                 $this->setDbVersion($name, $previousVersion);
@@ -149,7 +152,7 @@ class BerliozModuleUpgrader
                 'detail' => $e->getMessage(), 'rolled_back' => true];
         } catch (Exception $e) {
             // Restauration complète : fichiers + version en base
-            $this->removeDir($moduleDir);
+            self::removeDir($moduleDir);
             @rename($backupDir, $moduleDir);
             if ($previousVersion !== null) {
                 $this->setDbVersion($name, $previousVersion);
@@ -162,6 +165,7 @@ class BerliozModuleUpgrader
         }
 
         @unlink($zipPath);
+        self::purgeBackups(self::WORK_DIR);
         $version = $this->dbVersion($name);
 
         return [
@@ -311,7 +315,32 @@ class BerliozModuleUpgrader
         }
     }
 
-    private function removeDir($dir)
+    /**
+     * Supprime les anciennes sauvegardes (backup_<module>_<date>), tous
+     * modules confondus, en gardant les KEEP_BACKUPS plus récentes : elles
+     * s'accumulaient sans limite, une par mise à jour.
+     *
+     * @return int Nombre de sauvegardes supprimées
+     */
+    public static function purgeBackups($workDir, $keep = self::KEEP_BACKUPS)
+    {
+        $dirs = [];
+        foreach ((array) @glob($workDir . '/backup_*', GLOB_ONLYDIR) as $dir) {
+            if (preg_match('/^backup_[a-z0-9_]+_(\d+)$/', basename($dir), $m)) {
+                $dirs[$dir] = (int) $m[1];
+            }
+        }
+        arsort($dirs);
+        $removed = 0;
+        foreach (array_slice(array_keys($dirs), max(0, (int) $keep)) as $dir) {
+            self::removeDir($dir);
+            ++$removed;
+        }
+
+        return $removed;
+    }
+
+    private static function removeDir($dir)
     {
         if (!is_dir($dir)) {
             return;

@@ -139,6 +139,46 @@ check('commentaire ignoré', BerliozIntegrity::externalRedirectHost(
     "# Redirect 301 / https://evil.example/\n", $hosts) === null);
 check('premier hôte externe seulement', BerliozIntegrity::externalRedirectHost(
     "Redirect / https://a.example/\nRedirect /b https://b.example/\n", $hosts) === 'a.example');
+check('ErrorDocument externe', BerliozIntegrity::externalRedirectHost(
+    "ErrorDocument 404 https://spam.example/\n", $hosts) === 'spam.example');
+check('ErrorDocument local', BerliozIntegrity::externalRedirectHost(
+    "ErrorDocument 404 /index.php?controller=404\n", $hosts) === null);
+
+/* ------------------------------------------------------------------ */
+/* Directives dangereuses (intégrité)                                  */
+/* ------------------------------------------------------------------ */
+
+$risk = function ($content) {
+    return BerliozIntegrity::htaccessRisk($content);
+};
+// Fichiers réécrits par PrestaShop, les hébergeurs et les modules : rien
+$psGenerated = "# ~~start~~ Do not remove this comment, Prestashop will keep automatically the code outside this comment when .htaccess will be generated again\n"
+    . "<IfModule mod_rewrite.c>\nRewriteEngine on\nRewriteRule ^([0-9]+)(\\-[\\.*_a-zA-Z0-9-]*)?(-[0-9]+)?/.+\\.jpg$ %{ENV:REWRITEBASE}img/p/$1/$1$2$3.jpg [L]\n</IfModule>\n"
+    . "<IfModule mod_mime.c>\nAddType application/vnd.ms-fontobject .eot\nAddType font/ttf .ttf\n</IfModule>\n"
+    . "<Files composer.lock>\nRequire all denied\n</Files>\n";
+check('.htaccess de PrestaShop : rien', $risk($psGenerated . $psHtaccess) === null);
+check('cPanel : PHP 8.1 par défaut', $risk("<IfModule mime_module>\n  AddHandler application/x-httpd-ea-php81 .php .php8 .phtml\n</IfModule>\n") === null);
+check('LiteSpeed dans un FilesMatch PHP', $risk("<FilesMatch \"\\.(php4|php5|php3|php2|php|phtml)$\">\nSetHandler application/x-lsphp74\n</FilesMatch>\n") === null);
+check('site ancien : .html en PHP', $risk("AddType application/x-httpd-php .php .html\n") === null);
+check('protection de dossier de module', $risk("<Files *.php>\norder allow,deny\ndeny from all\n</Files>\n") === null);
+check('Wordfence', $risk("php_value auto_prepend_file '/var/www/wordfence-waf.php'\n") === null);
+check('auto_prepend_file none', $risk("php_value auto_prepend_file none\n") === null);
+check('robots indésirables bloqués', $risk("RewriteCond %{HTTP_USER_AGENT} (AhrefsBot|Baiduspider|YandexBot) [NC]\nRewriteRule .* - [F,L]\n") === null);
+check('refus 403 par R=403', $risk("RewriteCond %{HTTP_USER_AGENT} yandex [NC]\nRewriteRule .* /x [R=403,L]\n") === null);
+check('referer Google exclu', $risk("RewriteCond %{HTTP_REFERER} !google [NC]\nRewriteRule ^promo$ /index.php [L]\n") === null);
+check('variable d\'environnement pour Googlebot', $risk("RewriteCond %{HTTP_USER_AGENT} Googlebot\nRewriteRule .* - [E=bot:1]\n") === null);
+check('commentaire ignoré', $risk("# AddType application/x-httpd-php .jpg\n") === null);
+check('php_value ordinaire (bloc Berlioz)', $risk("php_value memory_limit 512M\n") === null);
+// Signatures d'intrusion
+check('images exécutées comme du PHP', $risk("AddType application/x-httpd-php .jpg .png\n") === 'php_handler');
+check('AddHandler sur .txt', $risk("AddHandler application/x-httpd-php5 .php .txt\n") === 'php_handler');
+check('SetHandler PHP sur tout le dossier', $risk("SetHandler application/x-httpd-php\n") === 'php_handler');
+check('SetHandler PHP sur des images', $risk("<FilesMatch \"\\.(jpe?g|gif)$\">\nSetHandler application/x-httpd-php\n</FilesMatch>\n") === 'php_handler');
+check('ForceType PHP', $risk("<Files logo>\nForceType application/x-httpd-php\n</Files>\n") === 'php_handler');
+check('auto_prepend_file', $risk("php_value auto_prepend_file \"/tmp/.x/inc.php\"\n") === 'auto_prepend');
+check('auto_append_file', $risk("php_value auto_append_file img/p/1/index.pdf\n") === 'auto_prepend');
+check('page cachée servie à Google', $risk("RewriteCond %{HTTP_USER_AGENT} (google|bing) [NC]\nRewriteRule ^(.*)$ cache/spam.php?p=$1 [L]\n") === 'cloaking');
+check('visiteurs venus de Google détournés', $risk("RewriteCond %{HTTP_REFERER} .*yahoo.* [OR]\nRewriteCond %{HTTP_REFERER} .*google.*\nRewriteRule ^(.*)$ /upload/s.php [L]\n") === 'cloaking');
 
 echo $failures === 0 ? "\nTous les tests passent.\n" : "\n{$failures} échec(s).\n";
 exit($failures === 0 ? 0 : 1);
